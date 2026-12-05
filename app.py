@@ -127,7 +127,7 @@ required_columns = [
     "year",
     "resistance_percent"
 ]
-
+st.write("أسماء الأعمدة الموجودة في الملف:", df.columns.tolist())
 missing_columns = [
     col for col in required_columns if col not in df.columns
 ]
