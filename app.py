@@ -288,4 +288,4 @@ with tab2:
         (df["antibiotic"] == antibiotic) &
         (df["year"] == year)
     ].groupby("country", as_index=False).agg()
-        resistance_percent=("resistance_percent", "mean")
+    resistance_percent=("resistance_percent", "mean")
