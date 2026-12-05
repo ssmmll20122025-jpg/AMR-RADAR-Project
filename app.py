@@ -1,4 +1,3 @@
-
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -22,8 +21,8 @@ st.write("منصة بحثية لتنظيم وتحليل بيانات مقاوم�
 st.info("أداة بحثية لتحليل البيانات فقط؛ لا تشخّص المرضى ولا تصف المضادات الحيوية.")
 
 st.sidebar.title("AMR RADAR")
-st.sidebar.markdown("[WHO AMR Dashboard](https://data.who.int/dashboards/amr)")
-st.sidebar.markdown("[WHO GLASS Dashboard](https://worldhealthorg.shinyapps.io/glass-dashboard)")
+st.sidebar.markdown("[WHO AMR Dashboard](https://who.int)")
+st.sidebar.markdown("[WHO GLASS Dashboard](https://shinyapps.io)")
 st.sidebar.caption("يجب تحديث ملف البيانات يدويًا عند توفر بيانات منشورة جديدة.")
 
 st.header("1. تحميل البيانات | Upload data")
@@ -42,16 +41,19 @@ except Exception as e:
     st.stop()
 
 # توحيد أسماء الأعمدة الشائعة
-df.columns = [str(c).strip().lower().replace(" ", "_") for c in df.columns]
+df.columns = [
+    " ".join(str(c).strip().lower().split()).replace(" ", "_")
+    for c in df.columns
+]
 
 aliases = {
-    "country": ["country", "countries", "الدولة", "الدول"],
-    "bacteria": ["bacteria", "pathogen", "organism", "البكتيريا"],
-    "antibiotic": ["antibiotic", "antimicrobial", "drug", "المضاد"],
-    "year": ["year", "date_year", "السنة"],
+    "country": ["country", "countries", "nation", "الدولة", "الدول"],
+    "bacteria": ["bacteria", "bacterium", "pathogen", "organism", "microbe", "البكتيريا"],
+    "antibiotic": ["antibiotic", "antibiotics", "antimicrobial", "drug", "agent", "المضاد"],
+    "year": ["year", "years", "date_year", "السنة"],
     "resistance_percent": [
-        "resistance_percent", "resistance_percentage",
-        "resistance", "resistant_percent", "نسبة_المقاومة"
+        "resistance_percent", "resistance_percentage", "percent_resistant",
+        "resistance", "resistant_percent", "rate", "نسبة_المقاومة"
     ]
 }
 
@@ -72,12 +74,27 @@ if missing:
     st.write("الأعمدة التي وجدها البرنامج:", df.columns.tolist())
     st.stop()
 
+# تنظيف القيم النصية وتوحيد المسافات الداخلية والخارجية
 for c in ["country", "bacteria", "antibiotic"]:
-    df[c] = df[c].astype(str).str.strip()
+    df[c] = (
+        df[c]
+        .astype(str)
+        .str.strip()
+        .str.replace(r"\s+", " ", regex=True)
+    )
+
+# إزالة الصفوف ذات القيم النصية الفارغة أو غير الصالحة
+df = df[~df["country"].isin(["", "nan", "None", "null"])]
+df = df[~df["bacteria"].isin(["", "nan", "None", "null"])]
+df = df[~df["antibiotic"].isin(["", "nan", "None", "null"])]
 
 df["year"] = pd.to_numeric(df["year"], errors="coerce")
 df["resistance_percent"] = pd.to_numeric(
-    df["resistance_percent"].astype(str).str.replace("%", "", regex=False),
+    df["resistance_percent"]
+    .astype(str)
+    .str.replace("%", "", regex=False)
+    .str.replace(",", ".", regex=False)
+    .str.strip(),
     errors="coerce"
 )
 
@@ -95,7 +112,7 @@ if df.empty:
 # حذف التكرار المطابق فقط
 df = df.drop_duplicates(
     subset=["country", "bacteria", "antibiotic", "year", "resistance_percent"]
-)
+).reset_index(drop=True)
 
 st.success("تم تحميل البيانات بنجاح.")
 
@@ -106,30 +123,97 @@ c.metric("أنواع البكتيريا", df["bacteria"].nunique())
 d.metric("السنوات", df["year"].nunique())
 
 st.caption(
-    "كل النتائج محسوبة من الملف المرفوع فقط، ولا تعني أن قاعدة البيانات عالمية أو مكتملة."
+    "كل النتائج محسوبة من الملف المرفوع فقط (بيانات تجريبية/توضيحية مرفوعة)، ولا تعني أن قاعدة البيانات عالمية أو مكتملة."
 )
 
-# الاختيارات
+# إدارة حالة إعادة الضبط وعرض جميع النتائج
+if "show_all_mode" not in st.session_state:
+    st.session_state.show_all_mode = False
+
+def reset_filters():
+    st.session_state.show_all_mode = True
+    all_countries = sorted(df["country"].unique())
+    st.session_state.filter_country = all_countries[0]
+    df_c0 = df[df["country"] == all_countries[0]]
+    all_bact0 = sorted(df_c0["bacteria"].unique())
+    st.session_state.filter_bacteria = all_bact0[0]
+    df_cb0 = df_c0[df_c0["bacteria"] == all_bact0[0]]
+    all_anti0 = sorted(df_cb0["antibiotic"].unique())
+    st.session_state.filter_antibiotic = all_anti0[0]
+    df_cba0 = df_cb0[df_cb0["antibiotic"] == all_anti0[0]]
+    all_years0 = sorted(df_cba0["year"].unique())
+    st.session_state.filter_year = all_years0[-1]
+
+def on_filter_change():
+    st.session_state.show_all_mode = False
+
+# الاختيارات المترابطة تلقائيًا
 st.header("2. اختيارات البحث | Research filters")
 
 countries = sorted(df["country"].unique())
-bacteria_list = sorted(df["bacteria"].unique())
-antibiotics = sorted(df["antibiotic"].unique())
-years = sorted(df["year"].unique())
+if "filter_country" not in st.session_state or st.session_state.filter_country not in countries:
+    st.session_state.filter_country = countries[0]
 
 x1, x2 = st.columns(2)
 with x1:
-    country = st.selectbox("الدولة | Country", countries)
-    bacteria = st.selectbox("البكتيريا | Bacteria", bacteria_list)
+    country = st.selectbox(
+        "الدولة | Country",
+        countries,
+        key="filter_country",
+        on_change=on_filter_change
+    )
+
+df_country = df[df["country"] == country]
+bacteria_list = sorted(df_country["bacteria"].unique())
+if "filter_bacteria" not in st.session_state or st.session_state.filter_bacteria not in bacteria_list:
+    st.session_state.filter_bacteria = bacteria_list[0]
+
+with x1:
+    bacteria = st.selectbox(
+        "البكتيريا | Bacteria",
+        bacteria_list,
+        key="filter_bacteria",
+        on_change=on_filter_change
+    )
+
+df_country_bact = df_country[df_country["bacteria"] == bacteria]
+antibiotics = sorted(df_country_bact["antibiotic"].unique())
+if "filter_antibiotic" not in st.session_state or st.session_state.filter_antibiotic not in antibiotics:
+    st.session_state.filter_antibiotic = antibiotics[0]
+
 with x2:
-    antibiotic = st.selectbox("المضاد | Antibiotic", antibiotics)
-    year = st.selectbox("السنة | Year", years, index=len(years)-1)
+    antibiotic = st.selectbox(
+        "المضاد | Antibiotic",
+        antibiotics,
+        key="filter_antibiotic",
+        on_change=on_filter_change
+    )
+
+df_country_bact_anti = df_country_bact[df_country_bact["antibiotic"] == antibiotic]
+years = sorted(df_country_bact_anti["year"].unique())
+if "filter_year" not in st.session_state or st.session_state.filter_year not in years:
+    st.session_state.filter_year = years[-1]
+
+with x2:
+    year = st.selectbox(
+        "السنة | Year",
+        years,
+        key="filter_year",
+        on_change=on_filter_change
+    )
+
+btn_col1, btn_col2 = st.columns([1, 3])
+with btn_col1:
+    st.button("عرض جميع النتائج", on_click=reset_filters, use_container_width=True)
+with btn_col2:
+    if st.session_state.show_all_mode:
+        st.info("تمت إعادة ضبط الفلاتر لعرض جميع سجلات الملف أدناه، مع ضبط الاختيارات على أول تركيبة صالحة.")
 
 selected = df[
-    (df.country == country) &
-    (df.bacteria == bacteria) &
-    (df.antibiotic == antibiotic) &
-    (df.year == year)
+    (df["country"] == country) &
+    (df["bacteria"] == bacteria) &
+    (df["antibiotic"] == antibiotic) &
+    (df["year"] == year)
 ]
 
 st.divider()
@@ -138,10 +222,26 @@ st.divider()
 st.header("3. تحليل نسبة المقاومة | Resistance analysis")
 
 if selected.empty:
-    st.warning("لا توجد نتيجة مطابقة لهذه الاختيارات.")
+    reasons = []
+    if df[df["country"] == country].empty:
+        reasons.append(f"الدولة ({country}) غير موجودة في الملف.")
+    elif df[(df["country"] == country) & (df["bacteria"] == bacteria)].empty:
+        avail_b = ", ".join(sorted(df[df["country"] == country]["bacteria"].unique()))
+        reasons.append(f"البكتيريا ({bacteria}) غير مسجلة لدولة {country}. المتاح: {avail_b}.")
+    elif df[(df["country"] == country) & (df["bacteria"] == bacteria) & (df["antibiotic"] == antibiotic)].empty:
+        avail_a = ", ".join(sorted(df[(df["country"] == country) & (df["bacteria"] == bacteria)]["antibiotic"].unique()))
+        reasons.append(f"المضاد ({antibiotic}) غير متوفر لبكتيريا {bacteria} في {country}. المتاح: {avail_a}.")
+    else:
+        avail_y = ", ".join(map(str, sorted(df[(df["country"] == country) & (df["bacteria"] == bacteria) & (df["antibiotic"] == antibiotic)]["year"].unique())))
+        reasons.append(f"السنة ({year}) غير متوفرة لهذه التركيبة. السنوات المتاحة: {avail_y}.")
+
+    st.warning("لا توجد نتيجة مطابقة لهذه الاختيارات: " + " ".join(reasons))
 else:
-    value = selected.resistance_percent.mean()
-    st.metric("نسبة المقاومة المسجلة", f"{value:.1f}%")
+    value = selected["resistance_percent"].mean()
+    st.metric(
+        f"نسبة المقاومة المسجلة ({country} | {bacteria} | {antibiotic} | {year})",
+        f"{value:.1f}%"
+    )
     if value < 30:
         st.success("قيمة منخفضة وفق تصنيف النموذج")
     elif value < 70:
@@ -164,17 +264,17 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs([
 with tab1:
     st.subheader("الاتجاه التاريخي لنفس الاختيارات")
     history = df[
-        (df.country == country) &
-        (df.bacteria == bacteria) &
-        (df.antibiotic == antibiotic)
+        (df["country"] == country) &
+        (df["bacteria"] == bacteria) &
+        (df["antibiotic"] == antibiotic)
     ].groupby("year", as_index=False).agg(
         resistance_percent=("resistance_percent", "mean")
     ).sort_values("year")
 
-    if history.year.nunique() >= 2:
+    if history["year"].nunique() >= 2:
         st.line_chart(history.set_index("year")["resistance_percent"])
         st.dataframe(history, use_container_width=True, hide_index=True)
-    elif history.year.nunique() == 1:
+    elif history["year"].nunique() == 1:
         st.info("الملف يحتوي على سنة واحدة فقط لهذا الاختيار؛ نحتاج سنوات أخرى لإظهار اتجاه زمني.")
         st.dataframe(history, use_container_width=True, hide_index=True)
     else:
@@ -184,117 +284,8 @@ with tab1:
 with tab2:
     st.subheader("مقارنة الدول")
     country_data = df[
-        (df.bacteria == bacteria) &
-        (df.antibiotic == antibiotic) &
-        (df.year == year)
+        (df["bacteria"] == bacteria) &
+        (df["antibiotic"] == antibiotic) &
+        (df["year"] == year)
     ].groupby("country", as_index=False).agg(
         resistance_percent=("resistance_percent", "mean")
-    ).sort_values("resistance_percent", ascending=False)
-
-    if country_data.country.nunique() >= 2:
-        st.bar_chart(country_data.set_index("country")["resistance_percent"])
-        st.dataframe(country_data, use_container_width=True, hide_index=True)
-    elif country_data.country.nunique() == 1:
-        st.info("توجد دولة واحدة فقط بهذه الشروط؛ نحتاج بيانات دول أخرى للمقارنة.")
-        st.dataframe(country_data, use_container_width=True, hide_index=True)
-    else:
-        st.info("لا توجد بيانات تسمح بالمقارنة.")
-
-# مقارنة البكتيريا
-with tab3:
-    st.subheader("مقارنة أنواع البكتيريا")
-    bacteria_data = df[
-        (df.country == country) &
-        (df.antibiotic == antibiotic) &
-        (df.year == year)
-    ].groupby("bacteria", as_index=False).agg(
-        resistance_percent=("resistance_percent", "mean")
-    ).sort_values("resistance_percent", ascending=False)
-
-    if bacteria_data.bacteria.nunique() >= 2:
-        st.bar_chart(bacteria_data.set_index("bacteria")["resistance_percent"])
-        st.dataframe(bacteria_data, use_container_width=True, hide_index=True)
-    elif bacteria_data.bacteria.nunique() == 1:
-        st.info("نوع بكتيريا واحد فقط متاح للمقارنة بهذه الشروط.")
-        st.dataframe(bacteria_data, use_container_width=True, hide_index=True)
-    else:
-        st.info("لا توجد بيانات للمقارنة.")
-
-# التنبيهات البحثية
-with tab4:
-    st.subheader("التنبيهات البحثية")
-    alert_history = df[
-        (df.country == country) &
-        (df.bacteria == bacteria) &
-        (df.antibiotic == antibiotic)
-    ].groupby("year", as_index=False).agg(
-        resistance_percent=("resistance_percent", "mean")
-    ).sort_values("year")
-
-    if alert_history.year.nunique() >= 2:
-        last_two = alert_history.tail(2)
-        old = float(last_two.iloc[0].resistance_percent)
-        new = float(last_two.iloc[1].resistance_percent)
-        change = new - old
-        old_year = int(last_two.iloc[0].year)
-        new_year = int(last_two.iloc[1].year)
-
-        st.write(f"المقارنة بين {old_year} و {new_year}")
-        if change > 0:
-            st.warning(f"ارتفاع بمقدار {change:.1f} نقطة مئوية.")
-        elif change < 0:
-            st.success(f"انخفاض بمقدار {abs(change):.1f} نقطة مئوية.")
-        else:
-            st.info("لا يوجد تغير بين آخر سنتين متاحتين.")
-    else:
-        st.info("يلزم توفر سنتين مختلفتين على الأقل لإصدار تنبيه اتجاهي.")
-
-# التوقعات
-with tab5:
-    st.subheader("تقديرات إحصائية للسنوات القادمة")
-    forecast_history = df[
-        (df.country == country) &
-        (df.bacteria == bacteria) &
-        (df.antibiotic == antibiotic)
-    ].groupby("year", as_index=False).agg(
-        resistance_percent=("resistance_percent", "mean")
-    ).sort_values("year")
-
-    if forecast_history.year.nunique() >= 3:
-        x = forecast_history.year.to_numpy(dtype=float)
-        y = forecast_history.resistance_percent.to_numpy(dtype=float)
-
-        slope, intercept = np.polyfit(x, y, 1)
-        future_years = np.arange(int(x.max()) + 1, int(x.max()) + 7)
-        estimates = np.clip(slope * future_years + intercept, 0, 100)
-
-        forecast = pd.DataFrame({
-            "السنة": future_years,
-            "النسبة التقديرية (%)": np.round(estimates, 1)
-        })
-
-        st.line_chart(
-            forecast.set_index("السنة")["النسبة التقديرية (%)"]
-        )
-        st.dataframe(forecast, use_container_width=True, hide_index=True)
-        st.caption(
-            "هذه تقديرات رياضية مبسطة مبنية على البيانات المتاحة، "
-            "وليست بيانات مستقبلية فعلية أو تنبؤات طبية مؤكدة."
-        )
-    else:
-        st.info("نحتاج 3 سنوات مختلفة على الأقل لنفس الاختيار قبل حساب تقدير إحصائي.")
-
-# التصدير
-st.divider()
-st.header("6. تصدير البيانات")
-st.download_button(
-    "تحميل ملف البيانات CSV",
-    data=df.to_csv(index=False).encode("utf-8-sig"),
-    file_name="AMR_RADAR_data.csv",
-    mime="text/csv"
-)
-
-st.header("معاينة جميع السجلات")
-st.dataframe(df, use_container_width=True, hide_index=True)
-
-st.caption("AMR RADAR | Research prototype")
