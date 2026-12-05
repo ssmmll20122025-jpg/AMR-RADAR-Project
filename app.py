@@ -428,3 +428,244 @@ def fetch_who_glass_data() -> tuple[bool, str]:
 if __name__ == "__main__":
     ok, msg = fetch_who_glass_data()
     print(f"[{'OK' if ok else 'ERROR'}] {msg}")
+import os
+import streamlit as st
+import pandas as pd
+import numpy as np
+import plotly.express as px
+import plotly.graph_objects as go
+from sklearn.linear_model import LinearRegression
+
+# إعدادات الصفحة الرئيسية
+st.set_page_config(
+    page_title="AMR Radar Dashboard (2016-2024)",
+    page_icon="🦠",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+st.title("🦠 رادار مقاومة مضادات الميكروبات (AMR Radar)")
+st.markdown("نظام ذكي لتحليل البيانات، رصد التنبيهات المبكرة، والتنبؤ بمعدلات المقاومة البكتيرية.")
+
+# اسم الملف الافتراضي الموجود في المستودع على GitHub
+DEFAULT_CSV_PATH = "AMR_RADAR_DEMO_2016_2024.csv"
+
+@st.cache_data
+def load_data(file_source):
+    """دالة لتحميل البيانات وتخزينها مؤقتاً لتسريع التطبيق"""
+    df = pd.read_csv(file_source)
+    return df
+
+# ==========================================
+# 1. قسم تحميل البيانات (تلقائي + رفع اختياري)
+# ==========================================
+st.sidebar.header("📂 مصدر البيانات")
+uploaded_file = st.sidebar.file_uploader(
+    "تحديث البيانات (اختياري - ارفع ملف CSV جديد):", 
+    type=["csv"],
+    help="إذا لم ترفع ملفاً، سيستخدم التطبيق بيانات GitHub الافتراضية تلقائياً."
+)
+
+df = None
+if uploaded_file is not None:
+    try:
+        df = load_data(uploaded_file)
+        st.sidebar.success("✅ تم تحميل الملف المرفوع بنجاح!")
+    except Exception as e:
+        st.sidebar.error(f"خطأ في قراءة الملف المرفوع: {e}")
+else:
+    if os.path.exists(DEFAULT_CSV_PATH):
+        try:
+            df = load_data(DEFAULT_CSV_PATH)
+            st.sidebar.info(f"🔄 تم تحميل البيانات تلقائياً من المستودع:\n`{DEFAULT_CSV_PATH}`")
+        except Exception as e:
+            st.error(f"حدث خطأ أثناء قراءة الملف الافتراضي: {e}")
+    else:
+        st.error(f"⚠️ لم يتم العثور على الملف `{DEFAULT_CSV_PATH}` في المسار الرئيسي للمشروع. يرجى التأكد من رفعه على GitHub بجانب `app.py` أو رفعه يدوياً من القائمة الجانبية.")
+        st.stop()
+
+# التأكد من وجود بيانات صالحة قبل المتابعة
+if df is None or df.empty:
+    st.warning("ملف البيانات فارغ.")
+    st.stop()
+
+# ==========================================
+# 2. الفلاتر الديناميكية (تتكيف تلقائياً مع أعمدة ملفك)
+# ==========================================
+st.sidebar.header("🔍 فلاتر التحليل")
+filtered_df = df.copy()
+
+# اكتشاف الأعمدة النصية والزمنية تلقائياً لإنشاء فلاتر ذكية
+year_cols = [c for c in df.columns if 'year' in c.lower() or 'سنة' in c or 'date' in c.lower()]
+cat_cols = df.select_dtypes(include=['object', 'category']).columns.tolist()
+num_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+
+# فلتر السنوات إذا وُجد عمود سنة
+selected_year_col = year_cols[0] if year_cols else None
+if selected_year_col and pd.api.types.is_numeric_dtype(df[selected_year_col]):
+    min_y, max_y = int(df[selected_year_col].min()), int(df[selected_year_col].max())
+    if min_y < max_y:
+        year_range = st.sidebar.slider(
+            f"نطاق ({selected_year_col}):",
+            min_value=min_y,
+            max_value=max_y,
+            value=(min_y, max_y)
+        )
+        filtered_df = filtered_df[
+            (filtered_df[selected_year_col] >= year_range[0]) & 
+            (filtered_df[selected_year_col] <= year_range[1])
+        ]
+
+# فلاتر التصنيفات (مثل نوع البكتيريا، المضاد الحيوي، المستشفى/المنطقة)
+for col in cat_cols[:4]:  # أول 4 أعمدة نصية كحد أقصى لتجنب ازدحام القائمة
+    unique_vals = df[col].dropna().unique().tolist()
+    if 1 < len(unique_vals) <= 100:
+        selected_vals = st.sidebar.multiselect(
+            f"اختر {col}:",
+            options=unique_vals,
+            default=unique_vals
+        )
+        if selected_vals:
+            filtered_df = filtered_df[filtered_df[col].isin(selected_vals)]
+
+# اختيار العمود الرقمي المستهدف للتحليل (مثل نسبة المقاومة Resistance Rate)
+target_candidates = [c for c in num_cols if c != selected_year_col]
+if not target_candidates:
+    st.error("لا توجد أعمدة رقمية كافية للتحليل في الملف.")
+    st.stop()
+
+metric_col = st.sidebar.selectbox(
+    "المؤشر الرقمي للتحليل والتنبؤ:",
+    options=target_candidates,
+    index=0
+)
+
+# ==========================================
+# 3. مؤشرات الأداء الرئيسية (KPIs)
+# ==========================================
+st.subheader("📊 ملخص المؤشرات الرئيسية")
+kpi1, kpi2, kpi3, kpi4 = st.columns(4)
+
+avg_val = filtered_df[metric_col].mean()
+max_val = filtered_df[metric_col].max()
+min_val = filtered_df[metric_col].min()
+total_records = len(filtered_df)
+
+kpi1.metric("إجمالي السجلات", f"{total_records:,}")
+kpi2.metric(f"متوسط {metric_col}", f"{avg_val:.2f}")
+kpi3.metric(f"أعلى قيمة ({metric_col})", f"{max_val:.2f}")
+kpi4.metric(f"أقل قيمة ({metric_col})", f"{min_val:.2f}")
+
+st.divider()
+
+# ==========================================
+# 4. نظام التنبيهات المبكرة (Alerts)
+# ==========================================
+st.subheader("🚨 نظام التنبيهات والإنذار المبكر")
+alert_threshold = st.slider(
+    f"حدد عتبة الخطر لمؤشر ({metric_col}) لإطلاق التنبيه:",
+    min_value=float(df[metric_col].min()),
+    max_value=float(df[metric_col].max()),
+    value=float(df[metric_col].quantile(0.75))
+)
+
+high_risk_df = filtered_df[filtered_df[metric_col] >= alert_threshold]
+
+if not high_risk_df.empty:
+    st.error(f"⚠️ تنبيه: تم رصد **{len(high_risk_df)}** حالة/سجل تتجاوز عتبة الخطر ({alert_threshold:.2f})!")
+    with st.expander("عرض تفاصيل السجلات عالية الخطورة"):
+        st.dataframe(high_risk_df.sort_values(by=metric_col, ascending=False), use_container_width=True)
+else:
+    st.success(f"✅ الوضع آمن: لا توجد سجلات تتجاوز عتبة الخطر المحددة ({alert_threshold:.2f}).")
+
+st.divider()
+
+# ==========================================
+# 5. الرسوم البيانية والتحليل البصري
+# ==========================================
+st.subheader("📈 التحليل البصري والاتجاهات")
+col_chart1, col_chart2 = st.columns(2)
+
+with col_chart1:
+    if selected_year_col:
+        trend_df = filtered_df.groupby(selected_year_col)[metric_col].mean().reset_index()
+        fig_line = px.line(
+            trend_df,
+            x=selected_year_col,
+            y=metric_col,
+            markers=True,
+            title=f"تطور متوسط ({metric_col}) عبر ({selected_year_col})"
+        )
+        st.plotly_chart(fig_line, use_container_width=True)
+    elif cat_cols:
+        fig_hist = px.histogram(filtered_df, x=metric_col, title=f"توزيع قيم ({metric_col})")
+        st.plotly_chart(fig_hist, use_container_width=True)
+
+with col_chart2:
+    if cat_cols:
+        group_col = st.selectbox("تجميع الرسم البياني حسب:", options=cat_cols, index=0)
+        bar_df = filtered_df.groupby(group_col)[metric_col].mean().reset_index().sort_values(by=metric_col, ascending=False).head(15)
+        fig_bar = px.bar(
+            bar_df,
+            x=group_col,
+            y=metric_col,
+            color=metric_col,
+            color_continuous_scale="Reds",
+            title=f"مقارنة متوسط ({metric_col}) حسب ({group_col})"
+        )
+        st.plotly_chart(fig_bar, use_container_width=True)
+
+st.divider()
+
+# ==========================================
+# 6. التنبؤ المستقبلي (Forecasting)
+# ==========================================
+st.subheader("🔮 التنبؤ المستقبلي (2025 - 2028)")
+if selected_year_col and pd.api.types.is_numeric_dtype(filtered_df[selected_year_col]):
+    forecast_df = filtered_df.groupby(selected_year_col)[metric_col].mean().reset_index().dropna()
+    if len(forecast_df) >= 2:
+        years_ahead = st.slider("عدد السنوات المستقبلية للتنبؤ:", min_value=1, max_value=10, value=4)
+        
+        X = forecast_df[[selected_year_col]].values
+        y = forecast_df[metric_col].values
+        
+        model = LinearRegression()
+        model.fit(X, y)
+        
+        last_year = int(forecast_df[selected_year_col].max())
+        future_years = np.arange(last_year + 1, last_year + years_ahead + 1).reshape(-1, 1)
+        future_preds = model.predict(future_years)
+        
+        pred_table = pd.DataFrame({
+            selected_year_col: future_years.flatten(),
+            f"القيمة المتوقعة ({metric_col})": np.round(future_preds, 2)
+        })
+        
+        c1, c2 = st.columns([2, 1])
+        with c1:
+            fig_pred = go.Figure()
+            fig_pred.add_trace(go.Scatter(
+                x=forecast_df[selected_year_col], y=forecast_df[metric_col],
+                mode='lines+markers', name='البيانات الفعلية'
+            ))
+            fig_pred.add_trace(go.Scatter(
+                x=pred_table[selected_year_col], y=pred_table[f"القيمة المتوقعة ({metric_col})"],
+                mode='lines+markers', name='التنبؤ المستقبلي',
+                line=dict(dash='dash', color='red')
+            ))
+            fig_pred.update_layout(title="منحنى التنبؤ بالاتجاه المستقبلي", xaxis_title=selected_year_col, yaxis_title=metric_col)
+            st.plotly_chart(fig_pred, use_container_width=True)
+            
+        with c2:
+            st.write("جدول التوقعات:")
+            st.dataframe(pred_table, use_container_width=True, hide_index=True)
+    else:
+        st.info("يجب توفر بيانات لسنتين على الأقل لتفعيل نموذج التنبؤ.")
+else:
+    st.info("التنبؤ الزمني يتطلب وجود عمود رقمي للسنوات في البيانات.")
+
+# ==========================================
+# 7. عرض البيانات الخام
+# ==========================================
+with st.expander("📋 استعراض جدول البيانات المفلترة"):
+    st.dataframe(filtered_df, use_container_width=True)
