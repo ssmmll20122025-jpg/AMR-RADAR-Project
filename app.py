@@ -104,22 +104,18 @@ if uploaded_file is None:
 
     st.stop()
 
-# ---------- READ AND VALIDATE ----------,try:
+# --------
+# ---------- READ AND VALIDATE ----------
+
 try:
     uploaded_file.seek(0)
     df = pd.read_csv(
-    uploaded_file,
-    sep=None,
-    engine="python",
-    encoding="utf-8-sig",
-    on_bad_lines="warn"
-        )
-except Exception as e:
-    st.error(f"Could not read CSV file: {e}")
-    st.stop()
-except Exception:
-    uploaded_file.seek(0)
-    df = pd.read_csv(uploaded_file, sep=None, engine="python", encoding="utf-8-sig", 
+        uploaded_file,
+        sep=None,
+        engine="python",
+        encoding="utf-8-sig",
+        on_bad_lines="warn"
+    )
 except Exception as error:
     st.error(f"تعذرت قراءة الملف: {error}")
     st.stop()
@@ -174,7 +170,6 @@ df["year"] = df["year"].astype(int)
 if df.empty:
     st.error("لا توجد سجلات صالحة للتحليل في الملف.")
     st.stop()
-
 # ---------- DATA SUMMARY ----------
 st.success("تم تحميل البيانات وقراءتها بنجاح.")
 
