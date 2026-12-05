@@ -107,12 +107,12 @@ if uploaded_file is None:
 # ---------- READ AND VALIDATE ----------,try:
 try:
     uploaded_file.seek(0)
-        df = pd.read_csv(
-            uploaded_file,
-            sep=None,
-            engine="python",
-            encoding="utf-8-sig",
-            on_bad_lines="warn"
+    df = pd.read_csv(
+    uploaded_file,
+    sep=None,
+    engine="python",
+    encoding="utf-8-sig",
+    on_bad_lines="warn"
         )
     except Exception as e:
         st.error(f"Could not read CSV file: {e}")
