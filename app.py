@@ -116,7 +116,7 @@ if uploaded_file is None:
     )
 except Exception as e:
     st.error(f"Could not read CSV file: {e}")
-    st.stop() sep=None, engine="python", skipinitialspace=True)
+    st.stop()
 except Exception:
     uploaded_file.seek(0)
     df = pd.read_csv(uploaded_file, sep=None, engine="python", encoding="utf-8-sig", 
