@@ -106,7 +106,13 @@ if uploaded_file is None:
 
 # ---------- READ AND VALIDATE ----------
 try:
-    df = pd.read_csv(uploaded_file)
+
+    
+    uploaded_file.seek(0)
+    df = pd.read_csv(uploaded_file, sep=None, engine="python", skipinitialspace=True)
+except Exception:
+    uploaded_file.seek(0)
+    df = pd.read_csv(uploaded_file, sep=None, engine="python", encoding="utf-8-sig", 
 except Exception as error:
     st.error(f"تعذرت قراءة الملف: {error}")
     st.stop()
